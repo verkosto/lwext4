@@ -2207,25 +2207,31 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	fblock_start = 0;
 	fblock_count = 0;
 	while (size >= block_size) {
+		/* Blocks mapped by the last step, starting at fblk */
+		uint32_t fblk_n = 0;
 
 		while (iblk_idx < iblock_last) {
+			fblk_n = 1;
 			if (iblk_idx < ifile_blocks) {
 				r = ext4_fs_init_inode_dblk_idx(&ref, iblk_idx,
 								&fblk);
 				if (r != EOK)
 					break;
 			} else {
-				rr = ext4_fs_append_inode_dblk(&ref, &fblk,
-							       &iblk_idx);
+				/* Append the rest as one run if possible */
+				fblk_n = iblock_last - iblk_idx;
+				rr = ext4_fs_append_inode_dblks(&ref, &fblk,
+							&iblk_idx, &fblk_n);
 				if (rr != EOK) {
 					/* Unable to append more blocks. But
 					 * some block might be allocated already
 					 * */
+					fblk_n = 0;
 					break;
 				}
 			}
 
-			iblk_idx++;
+			iblk_idx += fblk_n;
 
 			if (!fblock_start) {
 				fblock_start = fblk;
@@ -2234,7 +2240,8 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 			if ((fblock_start + fblock_count) != fblk)
 				break;
 
-			fblock_count++;
+			fblock_count += fblk_n;
+			fblk_n = 0;
 		}
 
 		/* Leave write-back mode below, also on errors. */
@@ -2253,8 +2260,9 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		if (wcnt)
 			*wcnt += block_size * fblock_count;
 
+		/* Blocks mapped but not yet written start the next run */
 		fblock_start = fblk;
-		fblock_count = 1;
+		fblock_count = fblk_n;
 
 		if (rr != EOK) {
 			/*ext4_fs_append_inode_block has failed and no

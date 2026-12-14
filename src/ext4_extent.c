@@ -490,22 +490,17 @@ static void ext4_idx_store_pblock(struct ext4_extent_index *ix, ext4_fsblk_t pb)
 	ix->leaf_hi = to_le16((uint16_t)((pb >> 32)) & 0xffff);
 }
 
-static int ext4_allocate_single_block(struct ext4_inode_ref *inode_ref,
-				      ext4_fsblk_t goal, ext4_fsblk_t *blockp)
-{
-	return ext4_balloc_alloc_block(inode_ref, goal, blockp);
-}
-
 static ext4_fsblk_t ext4_new_meta_blocks(struct ext4_inode_ref *inode_ref,
 					 ext4_fsblk_t goal,
 					 uint32_t flags __unused,
 					 uint32_t *count, int *errp)
 {
 	ext4_fsblk_t block = 0;
+	uint32_t n = count ? *count : 1;
 
-	*errp = ext4_allocate_single_block(inode_ref, goal, &block);
+	*errp = ext4_balloc_alloc_blocks(inode_ref, goal, &block, &n);
 	if (count)
-		*count = 1;
+		*count = n;
 	return block;
 }
 
@@ -2188,13 +2183,20 @@ int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 	}
 
 	/* find next allocated block so that we know how many
-	 * blocks we can allocate without ovelapping next extent */
-	next = ext4_ext_next_allocated_block(path);
+	 * blocks we can allocate without ovelapping next extent.
+	 * When iblock lies in a hole before the first extent of its leaf,
+	 * the search returns that extent: it is the next one. */
+	if (ex && to_le32(ex->first_block) > iblock)
+		next = to_le32(ex->first_block);
+	else
+		next = ext4_ext_next_allocated_block(path);
 	allocated = next - iblock;
 	if (allocated > max_blocks)
 		allocated = max_blocks;
+	if (allocated > EXT_INIT_MAX_LEN)
+		allocated = EXT_INIT_MAX_LEN;
 
-	/* allocate new block */
+	/* allocate new blocks; fewer than asked may come back */
 	goal = ext4_ext_find_goal(inode_ref, path, iblock);
 	newblock = ext4_new_meta_blocks(inode_ref, goal, 0, &allocated, &err);
 	if (!newblock)

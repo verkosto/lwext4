@@ -1783,6 +1783,18 @@ static int ext4_fs_set_inode_data_block_index(struct ext4_inode_ref *inode_ref,
 int ext4_fs_append_inode_dblk(struct ext4_inode_ref *inode_ref,
 			      ext4_fsblk_t *fblock, ext4_lblk_t *iblock)
 {
+	uint32_t count = 1;
+
+	return ext4_fs_append_inode_dblks(inode_ref, fblock, iblock, &count);
+}
+
+int ext4_fs_append_inode_dblks(struct ext4_inode_ref *inode_ref,
+			       ext4_fsblk_t *fblock, ext4_lblk_t *iblock,
+			       uint32_t *count)
+{
+	uint32_t want = *count ? *count : 1;
+
+	*count = 0;
 #if CONFIG_EXTENT_ENABLE && CONFIG_EXTENTS_ENABLE
 	/* Handle extents separately */
 	if ((ext4_sb_feature_incom(&inode_ref->fs->sb, EXT4_FINCOM_EXTENTS)) &&
@@ -1794,21 +1806,25 @@ int ext4_fs_append_inode_dblk(struct ext4_inode_ref *inode_ref,
 		uint32_t block_size = ext4_sb_get_block_size(sb);
 		*iblock = (uint32_t)((inode_size + block_size - 1) / block_size);
 
-		rc = ext4_extent_get_blocks(inode_ref, *iblock, 1,
-						&current_fsblk, true, NULL);
+		uint32_t got = 0;
+		rc = ext4_extent_get_blocks(inode_ref, *iblock, want,
+						&current_fsblk, true, &got);
 		if (rc != EOK)
 			return rc;
 
 		*fblock = current_fsblk;
-		ext4_assert(*fblock);
+		ext4_assert(*fblock && got);
 
-		ext4_inode_set_size(inode_ref->inode, inode_size + block_size);
+		ext4_inode_set_size(inode_ref->inode,
+				    inode_size + (uint64_t)got * block_size);
 		inode_ref->dirty = true;
+		*count = got;
 
 
 		return rc;
 	}
 #endif
+	(void)want;
 	struct ext4_sblock *sb = &inode_ref->fs->sb;
 
 	/* Compute next block index and allocate data block */
@@ -1846,6 +1862,7 @@ int ext4_fs_append_inode_dblk(struct ext4_inode_ref *inode_ref,
 
 	*fblock = phys_block;
 	*iblock = new_block_idx;
+	*count = 1;
 
 	return EOK;
 }

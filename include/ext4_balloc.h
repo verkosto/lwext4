@@ -101,6 +101,17 @@ int ext4_balloc_alloc_block(struct ext4_inode_ref *inode_ref,
 			    ext4_fsblk_t goal,
 			    ext4_fsblk_t *baddr);
 
+/**@brief   Allocate a run of contiguous blocks, at most *count of them,
+ *          from one block group. At least one block is allocated.
+ * @param   inode_ref inode reference
+ * @param   goal preferred first block
+ * @param   baddr first allocated block
+ * @param   nblocks in: blocks wanted; out: blocks allocated
+ * @return  standard error code*/
+int ext4_balloc_alloc_blocks(struct ext4_inode_ref *inode_ref,
+			     ext4_fsblk_t goal,
+			     ext4_fsblk_t *baddr, uint32_t *nblocks);
+
 /**@brief   Try allocate selected block.
  * @param   inode_ref inode reference
  * @param   baddr block address to allocate

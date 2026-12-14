@@ -258,6 +258,18 @@ int ext4_fs_init_inode_dblk_idx(struct ext4_inode_ref *inode_ref,
 int ext4_fs_append_inode_dblk(struct ext4_inode_ref *inode_ref,
 			      ext4_fsblk_t *fblock, ext4_lblk_t *iblock);
 
+/**@brief Append up to *count following logical blocks to the i-node, as one
+ *        physically contiguous run. At least one block is appended.
+ * @param inode_ref I-node to append blocks to
+ * @param fblock    Output physical address of the first new block
+ * @param iblock    Output logical number of the first new block
+ * @param count     In: blocks wanted; out: blocks appended
+ * @return Error code
+ */
+int ext4_fs_append_inode_dblks(struct ext4_inode_ref *inode_ref,
+			       ext4_fsblk_t *fblock, ext4_lblk_t *iblock,
+			       uint32_t *count);
+
 /**@brief   Increment inode link count.
  * @param   inode_ref none handle
  */
