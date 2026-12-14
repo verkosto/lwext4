@@ -2101,9 +2101,13 @@ __unused static void print_path(struct ext4_extent_path *path)
 	}
 }
 
-int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
-			   uint32_t max_blocks, ext4_fsblk_t *result,
-			   bool create, uint32_t *blocks_count)
+/* One attempt of ext4_extent_get_blocks. When inserting a newly allocated
+ * run fails with ENOSPC, the run is freed and its length is stored in
+ * *nospc_run. */
+static int ext4_ext_get_blocks_once(struct ext4_inode_ref *inode_ref,
+				    ext4_lblk_t iblock, uint32_t max_blocks,
+				    ext4_fsblk_t *result, bool create,
+				    uint32_t *blocks_count, uint32_t *nospc_run)
 {
 	struct ext4_extent_path *path = NULL;
 	struct ext4_extent newex, *ex;
@@ -2211,6 +2215,8 @@ int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 		/* free data blocks we just allocated */
 		ext4_ext_free_blocks(inode_ref, ext4_ext_pblock(&newex),
 				     to_le16(newex.block_count), 0);
+		if (err == ENOSPC)
+			*nospc_run = allocated;
 		goto out2;
 	}
 
@@ -2234,5 +2240,22 @@ out2:
 	}
 
 	return err;
+}
+
+int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
+			   uint32_t max_blocks, ext4_fsblk_t *result,
+			   bool create, uint32_t *blocks_count)
+{
+	for (;;) {
+		uint32_t nospc_run = 0;
+		int err = ext4_ext_get_blocks_once(inode_ref, iblock,
+						   max_blocks, result, create,
+						   blocks_count, &nospc_run);
+		/* A run that took the last free blocks may leave none for
+		 * the extent tree to grow: retry with a shorter one. */
+		if (err != ENOSPC || nospc_run <= 1)
+			return err;
+		max_blocks = nospc_run / 2;
+	}
 }
 #endif
