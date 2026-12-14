@@ -1646,6 +1646,15 @@ static int ext4_ext_remove_leaf(struct ext4_inode_ref *inode_ref,
 		len = ext4_ext_get_actual_len(ex);
 		newblock = ext4_ext_pblock(ex);
 		/*
+		 * An extent that ends before the range (`from` lies in a hole
+		 * after it) is kept as it is.
+		 */
+		if (start + len - 1 < from) {
+			start_ex++;
+			ex++;
+			continue;
+		}
+		/*
 		 * The 1st case:
 		 *   The position that we start truncation is inside the range of an
 		 *   extent. Here we should calculate the new length of that extent and
@@ -1779,13 +1788,13 @@ int ext4_extent_remove_space(struct ext4_inode_ref *inode_ref, ext4_lblk_t from,
 	bool in_range = IN_RANGE(from, to_le32(path[depth].extent->first_block),
 				 ext4_ext_get_actual_len(path[depth].extent));
 
-	if (!in_range) {
-		ret = EOK;
-		goto out;
-	}
-
-	/* If we do remove_space inside the range of an extent */
-	if ((to_le32(path[depth].extent->first_block) < from) &&
+	/*
+	 * Removing a range strictly inside one extent splits it. Otherwise
+	 * fall through even when `from` is not inside the extent found: it may
+	 * lie in a hole before or between extents, and the extents after it
+	 * must still be removed.
+	 */
+	if (in_range && (to_le32(path[depth].extent->first_block) < from) &&
 	    (to < to_le32(path[depth].extent->first_block) +
 		      ext4_ext_get_actual_len(path[depth].extent) - 1)) {
 
