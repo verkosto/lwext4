@@ -52,6 +52,7 @@
 #include <ext4_dir_idx.h>
 #include <ext4_xattr.h>
 #include <ext4_journal.h>
+#include <ext4_extent.h>
 
 
 #include <stdlib.h>
@@ -561,6 +562,84 @@ Finish:
 }
 
 __unused
+/*
+ * Release what an orphan still holds: with `del` (no links left) all its
+ * blocks and the inode itself, otherwise only blocks past i_size, which an
+ * interrupted truncate left behind.
+ */
+static int ext4_orphan_finish(struct ext4_fs *fs, struct ext4_inode_ref *ref,
+			      bool del)
+{
+	uint32_t block_size = ext4_sb_get_block_size(&fs->sb);
+	uint64_t size = ext4_inode_get_size(&fs->sb, ref->inode);
+	int r = EOK;
+
+	ext4_inode_set_del_time(ref->inode, 0);
+	ref->dirty = true;
+#if CONFIG_EXTENT_ENABLE && CONFIG_EXTENTS_ENABLE
+	if (ext4_inode_has_flag(ref->inode, EXT4_INODE_FLAG_EXTENTS)) {
+		ext4_lblk_t keep = del ? 0 :
+			(ext4_lblk_t)((size + block_size - 1) / block_size);
+		r = ext4_extent_remove_space(ref, keep, EXT_MAX_BLOCKS);
+		if (r == EOK && del)
+			ext4_inode_set_size(ref->inode, 0);
+	} else
+#endif
+	if (del && size) {
+		/* Block-mapped files: interrupted truncates are not
+		 * finished here, only deletions. */
+		r = ext4_fs_truncate_inode(ref, 0);
+	}
+
+	if (r == EOK && del) {
+		ext4_inode_set_del_time(ref->inode, -1L);
+		r = ext4_fs_free_inode(ref);
+	}
+	return r;
+}
+
+/*
+ * Finish what Linux started for inodes on the orphan list, as its
+ * ext4_orphan_cleanup does at mount. The list runs through each inode's
+ * dtime field. Each inode leaves the list, on disk, before it is released,
+ * so a crash part-way leaks at most one inode (which e2fsck reclaims) and
+ * never releases one twice.
+ */
+static int ext4_process_orphans(struct ext4_fs *fs)
+{
+	uint32_t ino = ext4_get32(&fs->sb, last_orphan);
+	uint32_t first = ext4_get32(&fs->sb, first_inode);
+	uint32_t count = ext4_get32(&fs->sb, inodes_count);
+	uint32_t seen = 0;
+	int r = EOK;
+
+	while (ino) {
+		struct ext4_inode_ref ref;
+		uint32_t next;
+
+		/* Reserved inodes never become orphans, and a list longer
+		 * than the inode table loops: both mean corruption. */
+		if (ino < first || ino > count || ++seen > count)
+			return EIO;
+
+		r = ext4_fs_get_inode_ref(fs, ino, &ref);
+		if (r != EOK)
+			return r;
+
+		next = ext4_inode_get_del_time(ref.inode);
+		ext4_set32(&fs->sb, last_orphan, next);
+		r = ext4_sb_write(fs->bdev, &fs->sb);
+		if (r == EOK)
+			r = ext4_orphan_finish(fs, &ref,
+				ext4_inode_get_links_cnt(ref.inode) == 0);
+		ext4_fs_put_inode_ref(&ref);
+		if (r != EOK)
+			return r;
+		ino = next;
+	}
+	return EOK;
+}
+
 static int __ext4_recover(const char *mount_point)
 {
 	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
@@ -593,6 +672,10 @@ static int __ext4_recover(const char *mount_point)
 		uint32_t free_inodes_count = 0;
 		struct ext4_block_group_ref bg_ref;
 
+		r = ext4_process_orphans(&mp->fs);
+		if (r != EOK)
+			goto Finish;
+
 		/* Update superblock's stats */
 		for (bgid = 0;bgid < ext4_block_group_cnt(&mp->fs.sb);bgid++) {
 			r = ext4_fs_get_block_group_ref(&mp->fs, bgid, &bg_ref);
@@ -610,7 +693,7 @@ static int __ext4_recover(const char *mount_point)
 		}
 		ext4_sb_set_free_blocks_cnt(&mp->fs.sb, free_blocks_count);
 		ext4_set32(&mp->fs.sb, free_inodes_count, free_inodes_count);
-		/* We don't need to save the superblock stats immediately. */
+		r = ext4_sb_write(mp->fs.bdev, &mp->fs.sb);
 	}
 
 Finish:
