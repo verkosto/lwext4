@@ -1059,6 +1059,13 @@ static int ext4_ext_split_node(struct ext4_inode_ref *inode_ref,
 	else
 		insert_index = to_le32(newext->first_block);
 
+	/* ext4_ext_insert_index below refuses a key its node already holds
+	 * at the insertion point, as on an image with inconsistent index
+	 * keys. Refuse it here instead, before anything is moved. */
+	if (path[at - 1].index &&
+	    insert_index == to_le32(path[at - 1].index->first_block))
+		return EIO;
+
 	/* Allocate every new block before moving any entry, so that running
 	 * out of space leaves the tree as it was. */
 	for (i = depth; i >= at; i--, npath_at--) {
@@ -1513,10 +1520,12 @@ again:
 
 			ret = ext4_find_extent(
 			    inode_ref, to_le32(newext->first_block), ppath, 0);
+			/* On failure the lookup freed the path and set *ppath
+			 * to NULL: never use the old one again. */
+			path = *ppath;
 			if (ret != EOK)
 				goto out;
 
-			path = *ppath;
 			/*
 			 * After growing the tree, there should be free space in
 			 * the only child node of the root.
