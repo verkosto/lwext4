@@ -47,6 +47,9 @@
 int ext4_trans_set_block_dirty(struct ext4_buf *buf)
 {
 	int r = EOK;
+	/* The block is changing. jbd_trans_set_block_dirty returns early for a
+	 * block already in the running transaction, so clear it here. */
+	ext4_bcache_clear_flag(buf, BC_CSUM_OK);
 #if CONFIG_JOURNALING_ENABLE
 	struct ext4_fs *fs = buf->bc->bdev->fs;
 	struct ext4_block block = {

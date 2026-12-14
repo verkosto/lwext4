@@ -156,12 +156,15 @@ struct ext4_bcache {
  *              when no one references it.
  *  - BC_TMP: Buffer will be dropped once its refctr
  *            reaches zero.
+ *  - BC_CSUM_OK: The buffer's metadata checks passed since it was last
+ *                read from the device or marked dirty.
  */
 enum bcache_state_bits {
 	BC_UPTODATE,
 	BC_DIRTY,
 	BC_FLUSH,
-	BC_TMP
+	BC_TMP,
+	BC_CSUM_OK
 };
 
 #define ext4_bcache_set_flag(buf, b)    \
@@ -176,12 +179,24 @@ enum bcache_state_bits {
 static inline void ext4_bcache_set_dirty(struct ext4_buf *buf) {
 	ext4_bcache_set_flag(buf, BC_UPTODATE);
 	ext4_bcache_set_flag(buf, BC_DIRTY);
+	ext4_bcache_clear_flag(buf, BC_CSUM_OK);
 }
 
 static inline void ext4_bcache_clear_dirty(struct ext4_buf *buf) {
 	ext4_bcache_clear_flag(buf, BC_UPTODATE);
 	ext4_bcache_clear_flag(buf, BC_DIRTY);
+	ext4_bcache_clear_flag(buf, BC_CSUM_OK);
 }
+
+/**@brief   Run a metadata check at most once per cached copy of a block.
+ *          The result is remembered until the block is read again from the
+ *          device or marked dirty, as Linux does with buffer_verified.
+ * @param   buf buffer descriptor (may be NULL: the check always runs)
+ * @param   check expression that is true when the block is valid */
+#define EXT4_CHECK_ONCE(buf, check)                                        \
+	(((buf) && ext4_bcache_test_flag((buf), BC_CSUM_OK)) ||            \
+	 ((check) && ((buf) ? (ext4_bcache_set_flag((buf), BC_CSUM_OK), 1) \
+			    : 1)))
 
 /**@brief   Increment reference counter of buf by 1.*/
 #define ext4_bcache_inc_ref(buf) ((buf)->refctr++)

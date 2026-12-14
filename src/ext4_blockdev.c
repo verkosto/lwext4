@@ -275,6 +275,7 @@ int ext4_block_get(struct ext4_blockdev *bdev, struct ext4_block *b,
 	/* Mark buffer up-to-date, since
 	 * fresh data is read from physical device just now. */
 	ext4_bcache_set_flag(b->buf, BC_UPTODATE);
+	ext4_bcache_clear_flag(b->buf, BC_CSUM_OK);
 	return EOK;
 }
 
