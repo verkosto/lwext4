@@ -1059,22 +1059,29 @@ static int ext4_ext_split_node(struct ext4_inode_ref *inode_ref,
 	else
 		insert_index = to_le32(newext->first_block);
 
+	/* Allocate every new block before moving any entry, so that running
+	 * out of space leaves the tree as it was. */
 	for (i = depth; i >= at; i--, npath_at--) {
-		struct ext4_block bh = EXT4_BLOCK_ZERO();
-
-		/* FIXME: currently we split at the point after the current
-		 * extent. */
 		newblock =
 		    ext4_ext_new_meta_block(inode_ref, path, newext, &ret, 0);
 		if (ret != EOK)
 			goto cleanup;
 
 		/*  For write access.*/
-		ret = ext4_trans_block_get_noread(inode_ref->fs->bdev, &bh,
+		ret = ext4_trans_block_get_noread(inode_ref->fs->bdev,
+						  &npath[npath_at].block,
 						  newblock);
 		if (ret != EOK)
 			goto cleanup;
+		newblock = 0;
+	}
 
+	npath_at = depth - at;
+	for (i = depth; i >= at; i--, npath_at--) {
+		struct ext4_block bh = npath[npath_at].block;
+
+		/* FIXME: currently we split at the point after the current
+		 * extent. */
 		if (i == depth) {
 			/* start copy from next extent */
 			int m = EXT_MAX_EXTENT(path[i].header) - path[i].extent;
@@ -1931,12 +1938,15 @@ static int ext4_ext_split_extent_at(struct ext4_inode_ref *inode_ref,
 	ext4_fsblk_t newblock;
 	ext4_lblk_t ee_block;
 	int32_t ee_len;
+	uint16_t orig_count;
 	int32_t depth = ext_depth(inode_ref->inode);
-	int err = EOK;
+	int err = EOK, rerr;
 
 	ex = (*ppath)[depth].extent;
 	ee_block = to_le32(ex->first_block);
 	ee_len = ext4_ext_get_actual_len(ex);
+	/* The raw count also carries the unwritten state. */
+	orig_count = ex->block_count;
 	newblock = split - ee_block + ext4_ext_pblock(ex);
 
 	if (split == ee_block) {
@@ -1975,9 +1985,18 @@ static int ext4_ext_split_extent_at(struct ext4_inode_ref *inode_ref,
 out:
 	return err;
 restore_extent_len:
-	ex->block_count = to_le16(ee_len);
-	err = ext4_ext_dirty(inode_ref, *ppath + depth);
-	return err;
+	/* The failed insert may have grown or split the tree: find the
+	 * shortened extent again and give it back its length and state. */
+	rerr = ext4_find_extent(inode_ref, ee_block, ppath, 0);
+	if (rerr != EOK)
+		return rerr;
+	depth = ext_depth(inode_ref->inode);
+	ex = (*ppath)[depth].extent;
+	if (!ex || to_le32(ex->first_block) != ee_block)
+		return EIO;
+	ex->block_count = orig_count;
+	rerr = ext4_ext_dirty(inode_ref, *ppath + depth);
+	return rerr != EOK ? rerr : err;
 }
 
 static int ext4_ext_convert_to_initialized(struct ext4_inode_ref *inode_ref,
