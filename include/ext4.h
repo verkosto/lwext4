@@ -280,6 +280,31 @@ int ext4_cache_flush(const char *path);
  * @return  Standard error code (EISDIR if @p path is a directory). */
 int ext4_fremove(const char *path);
 
+/**@brief   Remove a file name, keeping its inode while handles are open.
+ *          An inode that loses its last link goes on the orphan list
+ *          instead of being freed; release it with @ref ext4_orphan_release
+ *          after the last handle closes. A crash before then leaves it for
+ *          the next mount's orphan processing.
+ * @param   path path to file
+ * @return  standard error code */
+int ext4_fremove_open(const char *path);
+
+/**@brief   Take an inode off the orphan list and release what it holds.
+ * @param   mount_point mount point name
+ * @param   ino inode number
+ * @return  standard error code */
+int ext4_orphan_release(const char *mount_point, uint32_t ino);
+
+/**@brief   Copy an inode, found by number rather than path.
+ * @return  standard error code */
+int ext4_inode_get_index(const char *mount_point, uint32_t ino,
+			 struct ext4_inode *inode);
+
+/**@brief   Set an inode's modification and change times, by number.
+ * @return  standard error code */
+int ext4_inode_touch_index(const char *mount_point, uint32_t ino,
+			   uint32_t time);
+
 /**@brief   Create a hardlink for a file.
  *
  * @param   path Path to file.
