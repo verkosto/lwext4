@@ -1172,8 +1172,16 @@ static int ext4_ext_split_node(struct ext4_inode_ref *inode_ref,
 
 cleanup:
 	if (ret != EOK) {
-		if (newblock)
-			ext4_ext_free_blocks(inode_ref, newblock, 1, 0);
+		/* A block that cannot be released is reported in place of
+		 * the original error: the caller must not treat this as a
+		 * clean ENOSPC and retry. */
+		int ferr;
+
+		if (newblock) {
+			ferr = ext4_ext_free_blocks(inode_ref, newblock, 1, 0);
+			if (ferr != EOK)
+				ret = ferr;
+		}
 
 		npath_at = depth - at;
 		while (npath_at >= 0) {
@@ -1181,7 +1189,10 @@ cleanup:
 				newblock = npath[npath_at].block.lb_id;
 				ext4_block_set(inode_ref->fs->bdev,
 					       &npath[npath_at].block);
-				ext4_ext_free_blocks(inode_ref, newblock, 1, 0);
+				ferr = ext4_ext_free_blocks(inode_ref, newblock,
+							    1, 0);
+				if (ferr != EOK)
+					ret = ferr;
 				memset(&npath[npath_at].block, 0,
 				       sizeof(struct ext4_block));
 			}
@@ -1440,8 +1451,8 @@ static int ext4_ext_grow_indepth(struct ext4_inode_ref *inode_ref,
 	/* # */
 	err = ext4_trans_block_get_noread(inode_ref->fs->bdev, &bh, newblock);
 	if (err != EOK) {
-		ext4_ext_free_blocks(inode_ref, newblock, 1, 0);
-		return err;
+		int ferr = ext4_ext_free_blocks(inode_ref, newblock, 1, 0);
+		return ferr != EOK ? ferr : err;
 	}
 
 	/* move top-level index/leaf into new block */
@@ -1569,7 +1580,10 @@ out:
 		while (--level >= 0 && npath) {
 			if (npath[level].block.lb_id) {
 				ext4_fsblk_t block = npath[level].block.lb_id;
-				ext4_ext_free_blocks(inode_ref, block, 1, 0);
+				int ferr =
+				    ext4_ext_free_blocks(inode_ref, block, 1, 0);
+				if (ferr != EOK)
+					ret = ferr;
 				ext4_ext_drop_refs(inode_ref, npath + level, 1);
 			}
 		}
@@ -1912,9 +1926,10 @@ int ext4_extent_remove_space(struct ext4_inode_ref *inode_ref, ext4_lblk_t from,
 					path[i - 1].index++;
 			}
 
+			/* Removing an entry dirtied this index block: release
+			 * it through drop_refs, which sets its checksum. */
 			if (i)
-				ext4_block_set(inode_ref->fs->bdev,
-					       &path[i].block);
+				ext4_ext_drop_refs(inode_ref, path + i, 1);
 
 			i--;
 		}
@@ -2240,10 +2255,14 @@ static int ext4_ext_get_blocks_once(struct ext4_inode_ref *inode_ref,
 	newex.block_count = to_le16(allocated);
 	err = ext4_ext_insert_extent(inode_ref, &path, &newex, 0);
 	if (err != EOK) {
-		/* free data blocks we just allocated */
-		ext4_ext_free_blocks(inode_ref, ext4_ext_pblock(&newex),
-				     to_le16(newex.block_count), 0);
-		if (err == ENOSPC)
+		/* free data blocks we just allocated; retry a shorter run
+		 * only if they all came back */
+		int ferr = ext4_ext_free_blocks(inode_ref,
+						ext4_ext_pblock(&newex),
+						to_le16(newex.block_count), 0);
+		if (ferr != EOK)
+			err = ferr;
+		else if (err == ENOSPC)
 			*nospc_run = allocated;
 		goto out2;
 	}
