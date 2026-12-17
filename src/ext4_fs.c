@@ -1406,8 +1406,10 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
  */
 ext4_fsblk_t ext4_fs_inode_to_goal_block(struct ext4_inode_ref *inode_ref)
 {
-	uint32_t grp_inodes = ext4_get32(&inode_ref->fs->sb, inodes_per_group);
-	return (inode_ref->index - 1) / grp_inodes;
+	struct ext4_sblock *sb = &inode_ref->fs->sb;
+	uint32_t grp_inodes = ext4_get32(sb, inodes_per_group);
+	uint32_t bgid = (inode_ref->index - 1) / grp_inodes;
+	return ext4_balloc_get_block_of_bgid(sb, bgid);
 }
 
 /**@brief Compute 'goal' for allocation algorithm (For blockmap).
@@ -1437,7 +1439,9 @@ int ext4_fs_indirect_find_goal(struct ext4_inode_ref *inode_ref,
 
 		if (*goal != 0) {
 			(*goal)++;
-			return r;
+			if (*goal >= ext4_get32(sb, first_data_block) &&
+			    *goal < ext4_sb_get_blocks_cnt(sb))
+				return r;
 		}
 
 		/* If goal == 0, sparse file -> continue */
@@ -1480,6 +1484,9 @@ int ext4_fs_indirect_find_goal(struct ext4_inode_ref *inode_ref,
 		inode_table_blocks++;
 
 	*goal = itab_first_block + inode_table_blocks;
+	if (*goal < ext4_get32(sb, first_data_block) ||
+	    *goal >= ext4_sb_get_blocks_cnt(sb))
+		*goal = ext4_balloc_get_block_of_bgid(sb, block_group);
 
 	return ext4_fs_put_block_group_ref(&bg_ref);
 }

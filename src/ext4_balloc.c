@@ -79,7 +79,7 @@ uint64_t ext4_balloc_get_block_of_bgid(struct ext4_sblock *s,
 	if (ext4_get32(s, first_data_block))
 		baddr++;
 
-	baddr += bgid * ext4_get32(s, blocks_per_group);
+	baddr += (uint64_t)bgid * ext4_get32(s, blocks_per_group);
 	return baddr;
 }
 
@@ -388,6 +388,10 @@ int ext4_balloc_alloc_blocks(struct ext4_inode_ref *inode_ref,
 	uint64_t free_blocks;
 	int r;
 	struct ext4_sblock *sb = &inode_ref->fs->sb;
+
+	if (goal < ext4_get32(sb, first_data_block) ||
+	    goal >= ext4_sb_get_blocks_cnt(sb))
+		return EINVAL;
 
 	/* Load block group number for goal and relative index */
 	uint32_t bg_id = ext4_balloc_get_bgid_of_block(sb, goal);

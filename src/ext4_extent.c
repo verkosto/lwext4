@@ -591,6 +591,10 @@ static ext4_fsblk_t ext4_ext_find_goal(struct ext4_inode_ref *inode_ref,
 				       struct ext4_extent_path *path,
 				       ext4_lblk_t block)
 {
+	struct ext4_sblock *sb = &inode_ref->fs->sb;
+	ext4_fsblk_t first_blk = ext4_get32(sb, first_data_block);
+	ext4_fsblk_t blocks_cnt = ext4_sb_get_blocks_cnt(sb);
+
 	if (path) {
 		uint32_t depth = path->depth;
 		struct ext4_extent *ex;
@@ -617,15 +621,24 @@ static ext4_fsblk_t ext4_ext_find_goal(struct ext4_inode_ref *inode_ref,
 			ext4_fsblk_t ext_pblk = ext4_ext_pblock(ex);
 			ext4_lblk_t ext_block = to_le32(ex->first_block);
 
-			if (block > ext_block)
-				return ext_pblk + (block - ext_block);
-			else
-				return ext_pblk - (ext_block - block);
+			if (ext_pblk >= first_blk && ext_pblk < blocks_cnt) {
+				if (block > ext_block) {
+					ext4_fsblk_t delta = block - ext_block;
+					if (delta < blocks_cnt - ext_pblk)
+						return ext_pblk + delta;
+				} else {
+					ext4_fsblk_t delta = ext_block - block;
+					if (delta <= ext_pblk - first_blk)
+						return ext_pblk - delta;
+				}
+			}
 		}
 
 		/* it looks like index is empty;
 		 * try to find starting block from index itself */
-		if (path[depth].block.lb_id)
+		if (path[depth].block.lb_id &&
+		    path[depth].block.lb_id >= first_blk &&
+		    path[depth].block.lb_id < blocks_cnt)
 			return path[depth].block.lb_id;
 	}
 
